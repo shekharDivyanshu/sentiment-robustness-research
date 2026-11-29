@@ -1,0 +1,30 @@
+
+# Raw and processed datasets
+data/raw/
+data/processed/
+data/splits/
+
+# Experiment results
+results/
+outputs/
+checkpoints/
+
+# Model artifacts
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.joblib
+*.safetensors
+
+# Python environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Mac files
+.DS_Store
+
+# Jupyter
+.ipynb_checkpoints/
