@@ -46,45 +46,110 @@ def load_split(path: Path, text_col=None, limit=None, seed=42):
     return df, col
 
 class ReviewDataset(Dataset):
-    def __init__(self, encodings, labels=None):
-        self.encodings=encodings; self.labels=None if labels is None else np.asarray(labels,dtype=np.int64)
-    def __len__(self): return len(self.encodings["input_ids"])
+    """Keep raw text in memory; tokenize each batch in the collate function."""
+    def __init__(self, texts, labels=None):
+        self.texts = [str(x) for x in texts]
+        self.labels = None if labels is None else np.asarray(labels, dtype=np.int64)
+
+    def __len__(self):
+        return len(self.texts)
+
     def __getitem__(self, idx):
-        item={k: torch.tensor(v[idx],dtype=torch.long) for k,v in self.encodings.items()}
-        if self.labels is not None: item["labels"]=torch.tensor(int(self.labels[idx]),dtype=torch.long)
+        item = {"text": self.texts[idx]}
+        if self.labels is not None:
+            item["labels"] = int(self.labels[idx])
         return item
 
-def tokenize_texts(tokenizer, texts, max_length):
-    return tokenizer(texts, truncation=True, max_length=max_length, padding="max_length", return_tensors="pt")
+
+def make_collate_fn(tokenizer, max_length):
+    def collate(batch):
+        enc = tokenizer(
+            [item["text"] for item in batch],
+            truncation=True,
+            max_length=max_length,
+            padding=True,
+            return_tensors="pt",
+        )
+        if "labels" in batch[0]:
+            enc["labels"] = torch.tensor(
+                [item["labels"] for item in batch], dtype=torch.long
+            )
+        return enc
+    return collate
+
 
 def make_loader(tokenizer, texts, labels, max_length, batch_size, shuffle):
-    enc=tokenize_texts(tokenizer,texts,max_length)
-    return DataLoader(ReviewDataset(enc,labels),batch_size=batch_size,shuffle=shuffle,num_workers=0,pin_memory=torch.cuda.is_available())
+    return DataLoader(
+        ReviewDataset(texts, labels),
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=0,
+        pin_memory=torch.cuda.is_available(),
+        collate_fn=make_collate_fn(tokenizer, max_length),
+    )
 
-def run_epoch(model, loader, device, optimizer=None, scheduler=None, scaler=None, amp=False):
-    training=optimizer is not None
+def run_epoch(
+    model, loader, device, optimizer=None, scheduler=None,
+    scaler=None, amp=False, desc=None
+):
+    training = optimizer is not None
     model.train(training)
-    losses=[]; y_true=[]; y_pred=[]; probs=[]
-    for batch in loader:
-        batch={k:v.to(device) for k,v in batch.items()}
-        if training: optimizer.zero_grad(set_to_none=True)
-        use_amp=amp and device.type=="cuda"
+    losses, y_true, probs = [], [], []
+
+    try:
+        from tqdm.auto import tqdm
+        iterator = tqdm(loader, desc=desc or ("train" if training else "eval"),
+                        leave=False)
+    except ImportError:
+        iterator = loader
+
+    use_amp = bool(amp and device.type == "cuda")
+    for batch in iterator:
+        batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+        if training:
+            optimizer.zero_grad(set_to_none=True)
+
         with torch.set_grad_enabled(training):
-            with torch.autocast(device_type="cuda",dtype=torch.float16,enabled=use_amp):
-                out=model(**batch)
-                loss=out.loss
+            with torch.autocast(
+                device_type="cuda", dtype=torch.float16, enabled=use_amp
+            ):
+                out = model(**batch)
+                loss = out.loss
+
             if training:
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(),1.0)
-                optimizer.step()
-                if scheduler is not None: scheduler.step()
-        p=torch.softmax(out.logits.detach().float(),dim=1)[:,1]
+                if use_amp and scaler is not None:
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                    optimizer.step()
+                if scheduler is not None:
+                    scheduler.step()
+
+        p = torch.softmax(out.logits.detach().float(), dim=1)[:, 1]
         y_true.extend(batch["labels"].detach().cpu().numpy().tolist())
         probs.extend(p.cpu().numpy().tolist())
-        losses.append(float(loss.detach().cpu())*len(batch["labels"]))
-    y=np.asarray(y_true,dtype=int); prob=np.asarray(probs); pred=(prob>=0.5).astype(int)
-    return {"loss":float(sum(losses)/max(1,len(y))),"y":y,"pred":pred,"prob":prob,
-            "macro_f1":float(f1_score(y,pred,average="macro",labels=[0,1],zero_division=0))}
+        losses.append(float(loss.detach().cpu()) * len(batch["labels"]))
+
+        if hasattr(iterator, "set_postfix"):
+            iterator.set_postfix(loss=f"{float(loss.detach()):.4f}")
+
+    y = np.asarray(y_true, dtype=int)
+    prob = np.asarray(probs)
+    pred = (prob >= 0.5).astype(int)
+    return {
+        "loss": float(sum(losses) / max(1, len(y))),
+        "y": y,
+        "pred": pred,
+        "prob": prob,
+        "macro_f1": float(f1_score(
+            y, pred, average="macro", labels=[0, 1], zero_division=0
+        )),
+    }
 
 def fit_one(model_name, tokenizer, train_texts, train_labels, val_texts, val_labels, args, device, seed):
     seed_all(seed)
@@ -93,13 +158,19 @@ def fit_one(model_name, tokenizer, train_texts, train_labels, val_texts, val_lab
     tr_loader=make_loader(tokenizer,train_texts,train_labels,args.max_length,args.batch_size,True)
     va_loader=make_loader(tokenizer,val_texts,val_labels,args.max_length,args.eval_batch_size,False)
     optimizer=AdamW(model.parameters(),lr=args.learning_rate,weight_decay=args.weight_decay)
+    scaler = torch.amp.GradScaler("cuda", enabled=bool(args.amp and device.type == "cuda"))
     total_steps=max(1,len(tr_loader)*args.epochs)
     scheduler=get_linear_schedule_with_warmup(optimizer,num_warmup_steps=int(total_steps*args.warmup_ratio),num_training_steps=total_steps)
     best=-1.0; best_epoch=0; best_state=None; stale=0; history=[]
     for epoch in range(1,args.epochs+1):
         t=time.time()
-        train_m=run_epoch(model,tr_loader,device,optimizer,scheduler,amp=args.amp)
-        val_m=run_epoch(model,va_loader,device)
+        train_m=run_epoch(
+            model, tr_loader, device, optimizer, scheduler, scaler=scaler,
+            amp=args.amp, desc=f"train epoch {epoch}/{args.epochs}"
+        )
+        val_m=run_epoch(
+            model, va_loader, device, desc=f"validation epoch {epoch}/{args.epochs}"
+        )
         history.append({"epoch":epoch,"train_loss":train_m["loss"],"validation_loss":val_m["loss"],
                         "validation_macro_f1":val_m["macro_f1"],"seconds":time.time()-t})
         print(f"    epoch {epoch}/{args.epochs}: train_loss={train_m['loss']:.4f}, val_loss={val_m['loss']:.4f}, val_macro_f1={val_m['macro_f1']:.4f}",flush=True)
@@ -114,7 +185,7 @@ def fit_one(model_name, tokenizer, train_texts, train_labels, val_texts, val_lab
     return best,best_epoch,best_state,history
 
 def score_and_save(model, loader, device, output_dir: Path, protocol, split_name, meta):
-    result=run_epoch(model,loader,device)
+    result=run_epoch(model,loader,device,desc=f"{split_name} evaluation")
     y,p,prob=result["y"],result["pred"],result["prob"]
     report=classification_report(y,p,labels=[0,1],target_names=["negative","positive"],output_dict=True,zero_division=0)
     metrics={
@@ -180,10 +251,15 @@ def main():
             combined_y=np.concatenate([train.label.to_numpy(),val.label.to_numpy()])
             combined_loader=make_loader(tokenizer,combined_text,combined_y,args.max_length,args.batch_size,True)
             optimizer=AdamW(model.parameters(),lr=args.learning_rate,weight_decay=args.weight_decay)
+            scaler = torch.amp.GradScaler("cuda", enabled=bool(args.amp and device.type == "cuda"))
             total_steps=max(1,len(combined_loader)*max(1,best_epoch))
             scheduler=get_linear_schedule_with_warmup(optimizer,int(total_steps*args.warmup_ratio),total_steps)
             for epoch in range(max(1,best_epoch)):
-                m=run_epoch(model,combined_loader,device,optimizer,scheduler,amp=args.amp)
+                m=run_epoch(
+                    model, combined_loader, device, optimizer, scheduler,
+                    scaler=scaler, amp=args.amp,
+                    desc=f"refit epoch {epoch+1}/{max(1,best_epoch)}"
+                )
                 print(f"    refit epoch {epoch+1}/{max(1,best_epoch)} loss={m['loss']:.4f}",flush=True)
         else:
             model=AutoModelForSequenceClassification.from_pretrained(args.model_name,num_labels=2)
