@@ -31,6 +31,12 @@ import pandas as pd
 from scipy.stats import binomtest
 from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 
+try:
+    from tqdm.auto import tqdm
+except ImportError:  # tqdm is optional
+    def tqdm(iterable=None, **kwargs):
+        return iterable if iterable is not None else range(kwargs.get('total', 0))
+
 PROTOCOLS = ["standard_text_grouped", "product_disjoint", "chronological"]
 MODEL_DIRS = {
     "TF-IDF + Logistic Regression": "baseline",
@@ -86,7 +92,7 @@ def metric_values(y, pred):
     }
 
 
-def stratified_bootstrap_ci(y, pred, n_boot, seed, alpha=0.05):
+def stratified_bootstrap_ci(y, pred, n_boot, seed, alpha=0.05, progress_desc=None):
     """Class-stratified row bootstrap; preserves observed class counts."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y)
@@ -95,7 +101,8 @@ def stratified_bootstrap_ci(y, pred, n_boot, seed, alpha=0.05):
     if any(len(ix) == 0 for ix in class_indices):
         raise ValueError("Both classes must be present for stratified bootstrap.")
     samples = {k: [] for k in metric_values(y, pred)}
-    for _ in range(n_boot):
+    boot_iter = tqdm(range(n_boot), total=n_boot, desc=progress_desc or 'Bootstrap', leave=False, mininterval=1.0)
+    for _ in boot_iter:
         ix = np.concatenate([
             rng.choice(indices, size=len(indices), replace=True)
             for indices in class_indices
@@ -133,7 +140,7 @@ def holm_adjust(pvalues):
     return adjusted
 
 
-def paired_bootstrap_delta(y, pred_a, pred_b, n_boot, seed, alpha=0.05):
+def paired_bootstrap_delta(y, pred_a, pred_b, n_boot, seed, alpha=0.05, progress_desc=None):
     """Bootstrap CI for paired difference metric(B - A), resampling same rows."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y)
@@ -141,7 +148,8 @@ def paired_bootstrap_delta(y, pred_a, pred_b, n_boot, seed, alpha=0.05):
     b = np.asarray(pred_b)
     class_indices = [np.flatnonzero(y == c) for c in [0, 1]]
     deltas = {m: [] for m in ["accuracy", "macro_f1"]}
-    for _ in range(n_boot):
+    boot_iter = tqdm(range(n_boot), total=n_boot, desc=progress_desc or 'Paired bootstrap', leave=False, mininterval=1.0)
+    for _ in boot_iter:
         ix = np.concatenate([
             rng.choice(indices, size=len(indices), replace=True)
             for indices in class_indices
@@ -216,8 +224,15 @@ def main():
                     if any(alias in wanted for alias, full in model_aliases.items() if full == name)]
 
     metric_rows, prediction_cache, missing = [], {}, []
+    total_sets = len(selected) * len(PROTOCOLS)
+    print(f'PHASE 9 — STATISTICAL ANALYSIS | {args.bootstrap_replicates:,} bootstrap replicates', flush=True)
+    print(f'Project: {project}', flush=True)
+    print(f'Output:  {out}', flush=True)
+    print(f'Checking up to {total_sets} model/protocol prediction sets...', flush=True)
     for model, folder in selected:
+        print(f'\n[{model}]', flush=True)
         for protocol in PROTOCOLS:
+            print(f'  {protocol}: locating and loading predictions...', flush=True)
             path = discover_prediction(project, folder, protocol)
             if path is None:
                 missing.append({"model": model, "protocol": protocol,
@@ -231,7 +246,9 @@ def main():
                     args.bootstrap_replicates,
                     args.seed + len(metric_rows),
                     args.alpha,
+                    progress_desc=f'{model[:18]} | {protocol[:18]}',
                 )
+                print(f'    completed: {len(df):,} test predictions; confidence intervals calculated', flush=True)
                 for row in rows:
                     metric_rows.append({
                         "model": model, "protocol": protocol,
@@ -246,12 +263,17 @@ def main():
     pd.DataFrame(metric_rows).to_csv(out / "metric_confidence_intervals.csv", index=False)
     pd.DataFrame(missing).to_csv(out / "missing_prediction_artifacts.csv", index=False)
 
+    print(f'\nFinished individual confidence intervals for {len(prediction_cache)} prediction sets.', flush=True)
+    print('Running paired model comparisons...', flush=True)
     comparison_rows = []
     pairing_notes = []
     for protocol in PROTOCOLS:
         available = [(m, prediction_cache[(m, protocol)]) for m, _ in selected
                      if (m, protocol) in prediction_cache]
-        for (model_a, (a, path_a)), (model_b, (b, path_b)) in itertools.combinations(available, 2):
+        pairs = list(itertools.combinations(available, 2))
+        if pairs:
+            print(f'  {protocol}: checking {len(pairs)} model pairs...', flush=True)
+        for (model_a, (a, path_a)), (model_b, (b, path_b)) in pairs:
             # Prefer exact example-ID alignment. Otherwise allow same-order pairing
             # only if the complete true-label sequence is identical.
             if "example_id" in a.columns and "example_id" in b.columns:
@@ -289,6 +311,7 @@ def main():
             delta = paired_bootstrap_delta(
                 y, pa, pb, args.bootstrap_replicates,
                 args.seed + len(comparison_rows) + 1000, args.alpha,
+                progress_desc=f'Paired | {protocol[:12]} | {model_a[:8]} vs {model_b[:8]}',
             )
             mc = mcnemar_exact(y, pa, pb)
             for metric, d in delta.items():
@@ -299,6 +322,7 @@ def main():
                     "prediction_a": str(path_a.relative_to(project)),
                     "prediction_b": str(path_b.relative_to(project)),
                 })
+            print(f'    paired: {model_a} vs {model_b} ({alignment}; n={len(y):,})', flush=True)
             pairing_notes.append({"protocol": protocol, "model_a": model_a,
                 "model_b": model_b, "status": "paired", "reason": alignment,
                 "n_paired": len(y)})
@@ -319,6 +343,7 @@ def main():
     comp.to_csv(out / "paired_model_comparisons.csv", index=False)
     pd.DataFrame(pairing_notes).to_csv(out / "pairing_audit.csv", index=False)
 
+    print('\nWriting Phase 9 reports and CSV outputs...', flush=True)
     # Compact readable report and machine-readable run metadata.
     meta = {
         "phase": 9, "method": "class-stratified percentile bootstrap",
