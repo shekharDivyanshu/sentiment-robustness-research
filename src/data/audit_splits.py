@@ -6,17 +6,18 @@ from pathlib import Path
 
 import pandas as pd
 
-
 PARTITIONS = ["train", "validation", "test"]
+
 
 def load_partitions(protocol_dir: Path):
     return {
-        name: pd.read_parquet(protocol_dir / f"{name}.parquet")
-        for name in PARTITIONS
+        name: pd.read_parquet(protocol_dir / f"{name}.parquet") for name in PARTITIONS
     }
+
 
 def overlap_count(a: set, b: set) -> int:
     return len(a.intersection(b))
+
 
 def audit_protocol(protocol_dir: Path) -> dict:
     partitions = load_partitions(protocol_dir)
@@ -53,15 +54,11 @@ def audit_protocol(protocol_dir: Path) -> dict:
 
     if protocol_dir.name == "standard_text_grouped":
         report["expected_invariant"] = "text_group_overlap == 0"
-        report["passed"] = all(
-            x["text_group_overlap"] == 0 for x in pairwise.values()
-        )
+        report["passed"] = all(x["text_group_overlap"] == 0 for x in pairwise.values())
 
     elif protocol_dir.name == "product_disjoint":
         report["expected_invariant"] = "product_overlap == 0"
-        report["passed"] = all(
-            x["product_overlap"] == 0 for x in pairwise.values()
-        )
+        report["passed"] = all(x["product_overlap"] == 0 for x in pairwise.values())
 
     elif protocol_dir.name == "chronological":
         train_max = partitions["train"]["timestamp"].max()
@@ -115,9 +112,7 @@ def main():
     output.write_text(json.dumps(all_reports, indent=2))
     print(f"\nAudit report saved to: {output.resolve()}")
 
-    failed = [
-        r["protocol"] for r in all_reports if not r.get("passed", False)
-    ]
+    failed = [r["protocol"] for r in all_reports if not r.get("passed", False)]
     if failed:
         raise SystemExit(f"Split audit failed for: {failed}")
 

@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold
 
-
 RANDOM_STATE = 42
 
 
@@ -27,14 +26,10 @@ def stratified_group_70_15_15(
     groups = df[group_column].astype(str).to_numpy()
     all_indices = np.arange(len(df))
 
-    outer = StratifiedGroupKFold(
-        n_splits=10, shuffle=True, random_state=random_state
-    )
+    outer = StratifiedGroupKFold(n_splits=10, shuffle=True, random_state=random_state)
 
     fold_assignment = np.full(len(df), -1, dtype=np.int8)
-    for fold_id, (_, test_idx) in enumerate(
-        outer.split(np.zeros(len(df)), y, groups)
-    ):
+    for fold_id, (_, test_idx) in enumerate(outer.split(np.zeros(len(df)), y, groups)):
         fold_assignment[test_idx] = fold_id
 
     temp_mask = np.isin(fold_assignment, [0, 1, 2])
@@ -48,9 +43,7 @@ def stratified_group_70_15_15(
     inner = StratifiedGroupKFold(
         n_splits=2, shuffle=True, random_state=random_state + 1
     )
-    val_local, test_local = next(
-        inner.split(np.zeros(len(temp)), temp_y, temp_groups)
-    )
+    val_local, test_local = next(inner.split(np.zeros(len(temp)), temp_y, temp_groups))
 
     val_idx = temp_idx[val_local]
     test_idx = temp_idx[test_local]
@@ -65,9 +58,7 @@ def chronological_split(df: pd.DataFrame):
     cutoff_85 = times.quantile(0.85)
 
     train_idx = np.flatnonzero((times <= cutoff_70).to_numpy())
-    val_idx = np.flatnonzero(
-        ((times > cutoff_70) & (times <= cutoff_85)).to_numpy()
-    )
+    val_idx = np.flatnonzero(((times > cutoff_70) & (times <= cutoff_85)).to_numpy())
     test_idx = np.flatnonzero((times > cutoff_85).to_numpy())
 
     return train_idx, val_idx, test_idx, cutoff_70, cutoff_85
@@ -118,9 +109,7 @@ def save_protocol(
     if extra_metadata:
         metadata.update(extra_metadata)
 
-    (protocol_dir / "split_metadata.json").write_text(
-        json.dumps(metadata, indent=2)
-    )
+    (protocol_dir / "split_metadata.json").write_text(json.dumps(metadata, indent=2))
     return metadata
 
 
@@ -144,17 +133,13 @@ def main():
     print(f"Loaded {len(df):,} prepared reviews.")
 
     # Protocol 1: random split grouped by exact normalized review text.
-    standard_indices = stratified_group_70_15_15(
-        df, group_column="text_group_hash"
-    )
+    standard_indices = stratified_group_70_15_15(df, group_column="text_group_hash")
     standard_meta = save_protocol(
         df, standard_indices, output_root, "standard_text_grouped"
     )
 
     # Protocol 2: product-disjoint split. Products cannot cross partitions.
-    product_indices = stratified_group_70_15_15(
-        df, group_column="ProductId"
-    )
+    product_indices = stratified_group_70_15_15(df, group_column="ProductId")
     product_meta = save_protocol(
         df,
         product_indices,
@@ -185,9 +170,7 @@ def main():
         "product_disjoint": product_meta,
         "chronological": temporal_meta,
     }
-    (output_root / "all_split_metadata.json").write_text(
-        json.dumps(summary, indent=2)
-    )
+    (output_root / "all_split_metadata.json").write_text(json.dumps(summary, indent=2))
 
     print("\nSplit generation complete.")
     for protocol, metadata in summary.items():

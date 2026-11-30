@@ -64,9 +64,7 @@ def load_and_prepare(input_path: Path) -> pd.DataFrame:
     ].copy()
 
     df["label"] = df["Score"].map({1: 0, 2: 0, 4: 1, 5: 1}).astype("int8")
-    df["timestamp"] = pd.to_datetime(
-        df["Time"], unit="s", errors="coerce", utc=True
-    )
+    df["timestamp"] = pd.to_datetime(df["Time"], unit="s", errors="coerce", utc=True)
     df = df[df["timestamp"].notna()].copy()
 
     # Keep original Text unchanged for model input.
@@ -81,12 +79,10 @@ def load_and_prepare(input_path: Path) -> pd.DataFrame:
         "prepared_rows": int(len(df)),
         "removed_rows": int(initial_rows - len(df)),
         "rating_counts_retained": {
-            str(k): int(v)
-            for k, v in df["Score"].value_counts().sort_index().items()
+            str(k): int(v) for k, v in df["Score"].value_counts().sort_index().items()
         },
         "label_counts": {
-            str(k): int(v)
-            for k, v in df["label"].value_counts().sort_index().items()
+            str(k): int(v) for k, v in df["label"].value_counts().sort_index().items()
         },
         "unique_products": int(df["ProductId"].nunique()),
         "unique_text_groups": int(df["text_group_hash"].nunique()),
@@ -102,7 +98,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", default="data/raw/Reviews.csv")
     parser.add_argument("--output", default="data/processed/reviews.parquet")
-    parser.add_argument("--metadata", default="data/processed/preprocessing_metadata.json")
+    parser.add_argument(
+        "--metadata", default="data/processed/preprocessing_metadata.json"
+    )
     args = parser.parse_args()
 
     output_path = Path(args.output)

@@ -23,7 +23,6 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-
 PROTOCOLS = [
     "standard_text_grouped",
     "product_disjoint",
@@ -94,7 +93,9 @@ def calculate_metrics(y_true, y_pred, y_prob) -> dict:
         "n_examples": int(len(y_true)),
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
-        "weighted_f1": float(f1_score(y_true, y_pred, average="weighted", zero_division=0)),
+        "weighted_f1": float(
+            f1_score(y_true, y_pred, average="weighted", zero_division=0)
+        ),
         "negative_precision": float(precision[0]),
         "negative_recall": float(recall[0]),
         "negative_f1": float(f1[0]),
@@ -131,8 +132,7 @@ def run_protocol(protocol: str, splits_root: Path, output_root: Path):
     test = load_split(split_dir, "test")
 
     print(
-        f"Rows | train={len(train):,}, validation={len(val):,}, "
-        f"test={len(test):,}"
+        f"Rows | train={len(train):,}, validation={len(val):,}, " f"test={len(test):,}"
     )
     print(
         "Positive rate | "
@@ -257,13 +257,15 @@ def run_protocol(protocol: str, splits_root: Path, output_root: Path):
     )
 
     # Save predictions with source identifiers for later paired analyses.
-    predictions = pd.DataFrame({
-        "Id": test["Id"].to_numpy(),
-        "y_true": y_test,
-        "y_pred": y_pred,
-        "probability_positive": y_prob,
-        "correct": (y_test == y_pred),
-    })
+    predictions = pd.DataFrame(
+        {
+            "Id": test["Id"].to_numpy(),
+            "y_true": y_test,
+            "y_pred": y_pred,
+            "probability_positive": y_prob,
+            "correct": (y_test == y_pred),
+        }
+    )
     predictions.to_parquet(
         protocol_output / "test_predictions.parquet",
         index=False,
@@ -309,9 +311,7 @@ def run_protocol(protocol: str, splits_root: Path, output_root: Path):
         "vocabulary_size": int(len(final_vectorizer.vocabulary_)),
     }
 
-    (protocol_output / "metrics.json").write_text(
-        json.dumps(summary, indent=2)
-    )
+    (protocol_output / "metrics.json").write_text(json.dumps(summary, indent=2))
 
     print(f"\nArtifacts saved to: {protocol_output.resolve()}")
     return summary
@@ -337,9 +337,7 @@ def main():
 
     all_results = {}
     for protocol in args.protocols:
-        all_results[protocol] = run_protocol(
-            protocol, splits_root, output_root
-        )
+        all_results[protocol] = run_protocol(protocol, splits_root, output_root)
 
     (output_root / "all_protocol_results.json").write_text(
         json.dumps(all_results, indent=2)

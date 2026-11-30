@@ -1,15 +1,13 @@
-
 from pathlib import Path
 
 import pandas as pd
 
 DATA_PATH = Path("data/raw/Reviews.csv")
 
+
 def main():
     if not DATA_PATH.exists():
-        raise FileNotFoundError(
-            f"Dataset not found: {DATA_PATH}"
-        )
+        raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
 
     df = pd.read_csv(DATA_PATH)
 

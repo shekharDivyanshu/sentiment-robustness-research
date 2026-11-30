@@ -7,6 +7,7 @@ Examples:
 
 Only record decisions you have actually made after reviewing the candidate.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -20,8 +21,12 @@ from pathlib import Path
 import pandas as pd
 
 REQUIRED = [
-    "source_review_id", "original_text", "transformed_text",
-    "original_label", "transformed_label", "transformation_type",
+    "source_review_id",
+    "original_text",
+    "transformed_text",
+    "original_label",
+    "transformed_label",
+    "transformation_type",
 ]
 DECISIONS = {"accept", "reject", "pending"}
 REVIEWER_COLUMNS = {
@@ -75,7 +80,9 @@ def show_candidate(i: int, total: int, row: pd.Series) -> None:
     print("\n" + "=" * 88)
     print(f"Candidate {i + 1}/{total} | source_review_id={row['source_review_id']}")
     print(f"Type: {row['transformation_type']}")
-    print(f"Original label: {row['original_label']} | Transformed label: {row['transformed_label']}")
+    print(
+        f"Original label: {row['original_label']} | Transformed label: {row['transformed_label']}"
+    )
     print("-" * 88)
     print("ORIGINAL REVIEW")
     print(str(row["original_text"]))
@@ -88,7 +95,9 @@ def show_candidate(i: int, total: int, row: pd.Series) -> None:
     if kind == "paraphrase":
         print("Review criterion: same meaning, sentiment, and important details.")
     elif kind == "counterfactual":
-        print("Review criterion: intended opposite sentiment, without unsupported or misleading claims.")
+        print(
+            "Review criterion: intended opposite sentiment, without unsupported or misleading claims."
+        )
 
     ok, explanation = label_rule_ok(row)
     print(f"Automated label/text check: {'PASS' if ok else 'CHECK'} — {explanation}")
@@ -103,7 +112,11 @@ def show_candidate(i: int, total: int, row: pd.Series) -> None:
 
 def ask_decision(existing: str) -> str:
     while True:
-        answer = input(f"Decision [accept/reject/skip] (current: {existing}): ").strip().lower()
+        answer = (
+            input(f"Decision [accept/reject/skip] (current: {existing}): ")
+            .strip()
+            .lower()
+        )
         if answer in {"", "skip", "s"}:
             return "skip"
         if answer in {"accept", "a"}:
@@ -111,7 +124,6 @@ def ask_decision(existing: str) -> str:
         if answer in {"reject", "r"}:
             return "reject"
         print("Enter accept, reject, or skip.")
-
 
 
 def get_ai_suggestion(row: pd.Series, model: str) -> dict:
@@ -219,7 +231,11 @@ def show_ai_suggestion(row: pd.Series, model: str) -> None:
 
     # Save AI output in separate columns; never overwrite human decisions.
     row_index = row.name
-    active_df = st.session_state.df if "st" in globals() and hasattr(st, "session_state") else None
+    active_df = (
+        st.session_state.df
+        if "st" in globals() and hasattr(st, "session_state")
+        else None
+    )
     # This CLI uses the module-level dataframe set by main().
     if "CURRENT_REVIEW_DF" in globals():
         target = globals()["CURRENT_REVIEW_DF"]
@@ -231,22 +247,35 @@ def show_ai_suggestion(row: pd.Series, model: str) -> None:
         target.at[row_index, "ai_suggested_rewrite"] = suggestion["suggested_rewrite"]
         target.at[row_index, "ai_rewrite_note"] = suggestion["rewrite_note"]
         target.at[row_index, "ai_suggestion_model"] = model
-        target.at[row_index, "ai_suggestion_timestamp"] = datetime.now(timezone.utc).isoformat()
+        target.at[row_index, "ai_suggestion_timestamp"] = datetime.now(
+            timezone.utc
+        ).isoformat()
+
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Review and update Phase 4B annotation CSV.")
+    parser = argparse.ArgumentParser(
+        description="Review and update Phase 4B annotation CSV."
+    )
     parser.add_argument("--input", required=True, help="Path to the challenge CSV.")
     parser.add_argument(
-        "--reviewer", required=True, choices=["reviewer1", "reviewer2", "adjudicator"],
+        "--reviewer",
+        required=True,
+        choices=["reviewer1", "reviewer2", "adjudicator"],
         help="Which human role is making decisions in this session.",
     )
-    parser.add_argument("--all", action="store_true", help="Show all rows, including previously reviewed rows.")
     parser.add_argument(
-        "--ai-suggestions", action="store_true",
+        "--all",
+        action="store_true",
+        help="Show all rows, including previously reviewed rows.",
+    )
+    parser.add_argument(
+        "--ai-suggestions",
+        action="store_true",
         help="Use an OpenAI model to suggest accept/reject and propose a rewrite.",
     )
     parser.add_argument(
-        "--model", default=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
+        "--model",
+        default=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
         help="OpenAI model for suggestions (default: OPENAI_MODEL or gpt-4.1-mini).",
     )
     args = parser.parse_args()
@@ -283,17 +312,29 @@ def main() -> int:
     # Convert all editable text columns to object so strings/timestamps can be assigned
     # safely (including with newer pandas versions).
     ai_columns = [
-        "ai_suggested_decision", "ai_suggestion_reason", "ai_suggested_rewrite",
-        "ai_reject_reason", "ai_rewrite_note", "ai_suggestion_model", "ai_suggestion_timestamp",
+        "ai_suggested_decision",
+        "ai_suggestion_reason",
+        "ai_suggested_rewrite",
+        "ai_reject_reason",
+        "ai_rewrite_note",
+        "ai_suggestion_model",
+        "ai_suggestion_timestamp",
     ]
     for col in ai_columns:
         if col not in df.columns:
             df[col] = ""
 
     editable_text_columns = [
-        "reviewer_1_decision", "reviewer_2_decision", "adjudication_decision",
-        "reviewer_1_timestamp", "reviewer_2_timestamp", "adjudication_timestamp",
-        "validation_status", "annotator_notes", "reject_reason", *ai_columns,
+        "reviewer_1_decision",
+        "reviewer_2_decision",
+        "adjudication_decision",
+        "reviewer_1_timestamp",
+        "reviewer_2_timestamp",
+        "adjudication_timestamp",
+        "validation_status",
+        "annotator_notes",
+        "reject_reason",
+        *ai_columns,
     ]
     for col in editable_text_columns:
         df[col] = df[col].fillna("").astype(object)
@@ -310,17 +351,22 @@ def main() -> int:
 
     print(f"\nRole: {args.reviewer}")
     print("Only enter a decision after personally reviewing the displayed text.")
-    print("Use 'skip' to leave a row unchanged; Ctrl+C exits safely after the last saved row.")
+    print(
+        "Use 'skip' to leave a row unchanged; Ctrl+C exits safely after the last saved row."
+    )
 
     indices = list(df.index)
     if not args.all:
         indices = [
-            i for i in indices
+            i
+            for i in indices
             if str(df.at[i, decision_col]).strip().lower() in {"", "pending", "nan"}
         ]
 
     if not indices:
-        print("No unreviewed rows for this role. Use --all to inspect or revise existing decisions.")
+        print(
+            "No unreviewed rows for this role. Use --all to inspect or revise existing decisions."
+        )
         return 0
 
     changed = 0
@@ -347,16 +393,24 @@ def main() -> int:
             df.at[idx, decision_col] = decision
             df.at[idx, timestamp_col] = datetime.now(timezone.utc).isoformat()
             if note:
-                df.at[idx, "reject_reason"] = note if decision == "reject" else str(df.at[idx, "reject_reason"] or "")
+                df.at[idx, "reject_reason"] = (
+                    note
+                    if decision == "reject"
+                    else str(df.at[idx, "reject_reason"] or "")
+                )
                 previous = str(df.at[idx, "annotator_notes"] or "").strip()
                 entry = f"{args.reviewer}: {note}"
-                df.at[idx, "annotator_notes"] = f"{previous} | {entry}" if previous else entry
+                df.at[idx, "annotator_notes"] = (
+                    f"{previous} | {entry}" if previous else entry
+                )
 
             df.at[idx, "validation_status"] = derive_status(df.loc[idx])
             # Save after each decision so interruption does not lose completed work.
             df.to_csv(csv_path, index=False)
             changed += 1
-            print(f"Saved. Current validation_status: {df.at[idx, 'validation_status']}")
+            print(
+                f"Saved. Current validation_status: {df.at[idx, 'validation_status']}"
+            )
 
     except KeyboardInterrupt:
         print("\nInterrupted. All decisions entered so far were saved.")
